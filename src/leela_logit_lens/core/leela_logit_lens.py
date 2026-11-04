@@ -3,7 +3,6 @@ from typing import List, Optional, Union
 from leela_interp import Lc0sight, LeelaBoard
 from .leela_types import AllowedOutputs, ALLOWED_OUTPUTS
 
-# TODO: Maybe implement batching directly into the forward functions?
 
 
 class LeelaLogitLens(torch.nn.Module):
@@ -39,7 +38,7 @@ class LeelaLogitLens(torch.nn.Module):
         Args:
             boards: List of LeelaBoard objects to analyze
             layer_idx: Index from which to start ablation (0-based). If None, uses full model.
-            output: Which outputs to return ("policy", "win_draw_loose", "moves_left")
+            output: Which outputs to return ("policy", "win_draw_lose", "moves_left")
             return_probs: Convert policy logits to probabilities
             return_policy_as_dict: Return policy as move->probability dict
 
@@ -122,7 +121,7 @@ class LeelaLogitLens(torch.nn.Module):
         Args:
             boards: List of LeelaBoard objects to analyze
             layer_indices: List of layer indices to analyze. If None, analyzes all layers (0 to num_layers)
-            output: Which outputs to return ("policy", "win_draw_loose", "moves_left")
+            output: Which outputs to return ("policy", "win_draw_lose", "moves_left")
             return_probs: Convert policy logits to probabilities
             return_policy_as_dict: Return policy as move->probability dict
             use_advanced: If True, use forward_advanced() with **kwargs.
@@ -194,18 +193,17 @@ class LeelaLogitLens(torch.nn.Module):
     ) -> List[dict]:
         """
         From layer_idx onwards, zero out the specified components based on the parameters.
-        Then compute and return the requested heads (policy, win_draw_loose, moves_left)
+        Then compute and return the requested heads (policy, win_draw_lose, moves_left)
         as a list of dicts, one for each board.
         """
         # --- 1. Handle arguments and pre-checks ---
         if output is None:
-            output = ["policy", "win_draw_loose", "moves_left"]
+            output = ["policy", "win_draw_lose", "moves_left"]
         elif isinstance(output, str):
             output = [output]
-        else:
-            for o in output:
-                if o not in ALLOWED_OUTPUTS:
-                    raise ValueError(f"Invalid output type: {o}. Allowed outputs are: {ALLOWED_OUTPUTS}")
+        for o in output:
+            if o not in ALLOWED_OUTPUTS:
+                raise ValueError(f"Invalid output type: {o}. Allowed outputs are: {ALLOWED_OUTPUTS}")
 
         # Convert a single board to a list
         if isinstance(boards, LeelaBoard):
@@ -367,12 +365,17 @@ class LeelaLogitLens(torch.nn.Module):
                         first_ln.output = (first_ln.output - first_ln_bias.view(1, self.hidden_dim).repeat(
                             batch_size * self.num_tokens, 1)) / first_ln_weight.view(1, self.hidden_dim).repeat(
                             batch_size * self.num_tokens, 1)
-
-                if not set_ln_bias_zero:
-                    # Subtract LN biases after adding  -> a bit hacky
-                    if j != layer_idx or not project_after_attention:
-                        first_ln.output = first_ln.output + first_ln_bias.view(1, self.hidden_dim).repeat(
-                            batch_size * self.num_tokens, 1)
+                    if not set_ln_bias_zero:
+                        if j != layer_idx or not project_after_attention:
+                            first_ln.output = first_ln.output + first_ln_bias.view(1, self.hidden_dim).repeat(
+                                batch_size * self.num_tokens, 1)
+                else:
+                    # keep_ln_scaling=True: LN output naturally includes bias,
+                    # so we need to explicitly subtract it when set_ln_bias_zero=True
+                    if set_ln_bias_zero:
+                        if j != layer_idx or not project_after_attention:
+                            first_ln.output = first_ln.output - first_ln_bias.view(1, self.hidden_dim).repeat(
+                                batch_size * self.num_tokens, 1)
 
                 # FFN modules
 
@@ -442,14 +445,16 @@ class LeelaLogitLens(torch.nn.Module):
                 second_ln_weight = second_ln.weight
 
                 if not keep_ln_scaling:
-                        second_ln.output = (second_ln.output - second_ln_bias.view(1, self.hidden_dim).repeat(
-                            batch_size * self.num_tokens, 1)) / second_ln_weight.view(1, self.hidden_dim).repeat(
-                            batch_size * self.num_tokens, 1)
-
-                if not set_ln_bias_zero:
-                    # Subtract LN biases after adding  -> a bit hacky
-                    second_ln.output = second_ln.output + second_ln_bias.view(1, self.hidden_dim).repeat(
+                    second_ln.output = (second_ln.output - second_ln_bias.view(1, self.hidden_dim).repeat(
+                        batch_size * self.num_tokens, 1)) / second_ln_weight.view(1, self.hidden_dim).repeat(
                         batch_size * self.num_tokens, 1)
+                    if not set_ln_bias_zero:
+                        second_ln.output = second_ln.output + second_ln_bias.view(1, self.hidden_dim).repeat(
+                            batch_size * self.num_tokens, 1)
+                else:
+                    if set_ln_bias_zero:
+                        second_ln.output = second_ln.output - second_ln_bias.view(1, self.hidden_dim).repeat(
+                            batch_size * self.num_tokens, 1)
 
             # --- 3. Gather outputs from the model ---
             results = {}
@@ -457,10 +462,10 @@ class LeelaLogitLens(torch.nn.Module):
                 policy_layer = getattr(self.model._lc0_model, "output/policy")
                 policy_logits = policy_layer.output.save()  # shape: (B, 1858)
                 results["policy"] = policy_logits
-            if "win_draw_loose" in output:
+            if "win_draw_lose" in output:
                 wdl_layer = getattr(self.model._lc0_model, "output/wdl")
                 wdl_logits = wdl_layer.output.save()  # shape: (B, 3)
-                results["win_draw_loose"] = wdl_logits
+                results["win_draw_lose"] = wdl_logits
             if "moves_left" in output:
                 mlh_layer = getattr(self.model._lc0_model, "output/mlh")
                 mlh_logits = mlh_layer.output.save()  # shape: (B, N) or (B, 1), etc.
@@ -481,8 +486,8 @@ class LeelaLogitLens(torch.nn.Module):
                 if return_policy_as_dict:
                     entry["policy_as_dict"] = self.model.policy_as_dict(board, row)
 
-            if "win_draw_loose" in results:
-                entry["win_draw_loose"] = results["win_draw_loose"][i]
+            if "win_draw_lose" in results:
+                entry["win_draw_lose"] = results["win_draw_lose"][i]
             if "moves_left" in results:
                 entry["moves_left"] = results["moves_left"][i]
 

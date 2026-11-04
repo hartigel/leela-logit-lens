@@ -74,6 +74,9 @@ def sample_positions_from_game(game: chess.pgn.Game, sample_fraction: float = 0.
         lb: LeelaBoard = LeelaBoard()
         for move in mainline_moves[:idx]:
             lb.push(move)
+        # Skip terminal positions and positions with only one legal move
+        if lb.pc_board.is_game_over() or lb.pc_board.legal_moves.count() < 2:
+            continue
         positions.append(lb)
 
     return positions
@@ -109,7 +112,10 @@ def sample_unique_positions(
     if seed is not None:
         random.seed(seed)
 
-    unique_positions: Set[LeelaBoard] = set()  # Using a set for efficient membership checks
+    # Use a list to preserve insertion order (deterministic across runs)
+    # and a set for O(1) deduplication checks.
+    unique_list: List[LeelaBoard] = []
+    seen: Set[LeelaBoard] = set()
 
     all_pgn_files: List[str] = list_pgn_files(directory)
     random.shuffle(all_pgn_files)
@@ -119,9 +125,10 @@ def sample_unique_positions(
         for game in games:
             positions: List[LeelaBoard] = sample_positions_from_game(game, sample_fraction=position_sample_fraction)
             for lb in positions:
-                if lb not in unique_positions:
-                    unique_positions.add(lb.copy())  # add a copy to avoid later modifications
-                    if len(unique_positions) >= total_samples:
-                        return list(unique_positions)
+                if lb not in seen:
+                    seen.add(lb)
+                    unique_list.append(lb.copy(history=8))  # all 8 input frames; the default (7) drops the oldest
+                    if len(unique_list) >= total_samples:
+                        return unique_list
 
-    return list(unique_positions)
+    return unique_list

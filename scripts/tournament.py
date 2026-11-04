@@ -84,7 +84,10 @@ def main(args):
 
     # Add policy net builder only if using anchor
     if args.use_policy_net_anchor:
-        constants.ENGINE_BUILDERS.update(constants.create_policy_net_builder())
+        constants.ENGINE_BUILDERS.update(constants.create_policy_net_builder(
+            lc0_binary=args.lc0_binary,
+            lc0_weights=args.lc0_weights,
+        ))
 
     # Instantiate engines.
     engines = {}
@@ -120,8 +123,14 @@ def main(args):
         seed=args.seed
     )
 
-    # Write games to the specified output path.
-    games_path = args.out_path
+    # Write games to the specified output path. Derive a default name from
+    # --temperature so the notebook can find files by parameter alone.
+    if args.out_path is None:
+        # Format temperature as int if whole (1.0 -> 1) else as float (0.5 -> 0.5).
+        temp_str = f"{args.temperature:g}"
+        games_path = f"results/tournament_temperature_{temp_str}.pgn"
+    else:
+        games_path = args.out_path
     print(f"Writing games to {games_path}")
 
     # Ensure output directory exists
@@ -152,7 +161,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--num_openings",
         type=int,
-        required=True,
+        default=200,
         help="The number of openings to play between each pair of engines."
     )
     parser.add_argument(
@@ -176,14 +185,16 @@ if __name__ == "__main__":
     parser.add_argument(
         "--out_path",
         type=str,
-        default="results/tournament_games.pgn",
-        help="Path where the resulting PGN file will be written."
+        default=None,
+        help="Path where the resulting PGN file will be written. "
+             "Defaults to results/tournament_temperature_{temperature}.pgn "
+             "so the notebook can find it by --temperature alone."
     )
     parser.add_argument(
         "--model_path",
         type=str,
         default="lc0-original.onnx",
-        help="Path where the resulting PGN file will be written."
+        help="Path to the model."
     )
     parser.add_argument(
         "--layers",
@@ -211,13 +222,13 @@ if __name__ == "__main__":
     parser.add_argument(
         "--lc0_binary",
         type=str,
-        default="lc0/build/release/lc0",
+        default="lc0-src/build/release/lc0",
         help="The path to the binary for Lc0. Needed if using the policy net anchor."
     )
     parser.add_argument(
         "--lc0_weights",
         type=str,
-        default="lc0/build/release/768x15x24h-t82-swa-7464000.pb",
+        default="768x15x24h-t82-swa-7464000.pb",
         help="The path to the weights for the external Lc0 model. Needed if using the policy net anchor."
     )
     parser.add_argument(

@@ -13,7 +13,7 @@
 # limitations under the License.
 # ==============================================================================
 
-"""Defines the Engine interface. This file is unaltered from the searchless chess paper."""
+"""Defines the Engine interface. Unaltered from the searchless chess paper apart from the import path."""
 
 from collections.abc import Mapping, Sequence
 from typing import Any, Protocol

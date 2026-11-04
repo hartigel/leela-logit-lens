@@ -9,13 +9,14 @@ from searchless_chess.engines import engine  # The Engine protocol
 from typing import Mapping, Any
 import torch
 
-from leela_interp import LeelaBoard, Lc0Model
+from leela_interp import LeelaBoard
 
 
 def _ensure_leela_board(board: chess.Board) -> "LeelaBoard":
     """
     Ensure that the provided board is a LeelaBoard. If it is a plain chess.Board,
-    then instantiate a new LeelaBoard and replay its move history.
+    then instantiate a new LeelaBoard and replay its move history from the starting position
+    (the tournament always passes LeelaBoards).
     """
     if isinstance(board, LeelaBoard):
         return board
@@ -29,9 +30,8 @@ class LogitLensEngine(engine.Engine):
     def __init__(self, model, lens, layer_idx: int = 15, temperature: float = 1.0):
         """
         Args:
-            model: Lc0Model instance that provides a method
-                   policy_as_dict(board, tensor) to convert a tensor into a dict mapping UCI moves to scores.
-            lens: An instance of your AlteredLeelaLogitLens (or similar) that implements the forward pass.
+            model: The Lc0sight model the lens wraps (provides legal_moves and logits_to_probs).
+            lens: The LeelaLogitLens for this model.
             layer_idx: The layer index at which to apply the logit lens.
             temperature: Sampling temperature. 0 = argmax, 1.0 = sample from raw distribution.
         """

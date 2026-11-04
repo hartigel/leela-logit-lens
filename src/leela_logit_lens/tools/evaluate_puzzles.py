@@ -1,22 +1,19 @@
 #!/usr/bin/env python3
 """
-evaluate_puzzles_source.py
+evaluate_puzzles.py
 
 This module provides functions to:
-  - Use an AlteredLeelaLogitLens (with return_policy_as_dict enabled) to predict moves.
+  - Use a LeelaLogitLens (with return_policy_as_dict enabled) to predict moves.
   - Simulate puzzle solving for every layer by comparing the predicted move (via argmax)
     to the expected move in the principal variation.
   - For each puzzle, record:
       • The principal variation (solution) as a list of UCI moves.
       • For each layer, the probability (from the policy dict) assigned to each move in the PV.
       • For each layer, whether that layer "solved" the puzzle according to the procedure:
-         When processing opponent moves (odd indices), if the predicted move differs from
-         the expected move, the predicted move is played and checkmate is verified.
-
-Assumed external modules:
-  - leela_board (provides LeelaBoard)
-  - altered_leela_logit_lens (provides AlteredLeelaLogitLens)
-  - leela_interp (provides Lc0sight for model loading)
+         Index 0 of the moves is the opponent's setup move, so the player's moves sit at odd
+         indices. At each of them the layer's argmax move is compared with the solution; if it
+         differs, it is played and the puzzle counts as solved only if it gives checkmate. The
+         opponent's replies (even indices) are taken from the solution.
 """
 
 import io
@@ -28,7 +25,6 @@ import chess.pgn
 import pandas as pd
 import numpy as np
 
-# Adjust these imports to match your project structure.
 from leela_interp import LeelaBoard
 from leela_logit_lens import LeelaLogitLens
 from tqdm import tqdm
@@ -49,7 +45,7 @@ def evaluate_principal_variations_batch(
     Args:
         initial_boards: List of starting board positions
         all_pv_moves: List of principal variation move lists, one per board
-        lens: The AlteredLeelaLogitLens to use
+        lens: The LeelaLogitLens to use
         layer_indices: List of layer indices to evaluate
 
     Returns:
@@ -62,7 +58,7 @@ def evaluate_principal_variations_batch(
     results = [{layer: [] for layer in layer_indices} for _ in range(len(initial_boards))]
 
     # Make working copies of the boards
-    boards = [board.copy() for board in initial_boards]
+    boards = [board.copy(history=8) for board in initial_boards]  # copy() defaults to 7 frames
 
     # For each move position in the PVs
     for move_idx in range(max_pv_length):
@@ -150,7 +146,7 @@ def simulate_puzzles_by_layer_batch(
     Args:
         initial_boards: List of starting board positions
         all_moves: List of move sequences, one per puzzle
-        lens: The AlteredLeelaLogitLens to use
+        lens: The LeelaLogitLens to use
         layer_indices: List of layer indices to evaluate
         batch_size: Maximum number of boards to process in a batch
 
@@ -166,7 +162,7 @@ def simulate_puzzles_by_layer_batch(
         puzzle_states = []
         for puzzle_idx in range(num_puzzles):
             puzzle_states.append({
-                'board': initial_boards[puzzle_idx].copy(),
+                'board': initial_boards[puzzle_idx].copy(history=8),
                 'move_idx': 0,
                 'moves': all_moves[puzzle_idx],
                 'solved': True,  # Default to solved until proven otherwise
@@ -190,14 +186,14 @@ def simulate_puzzles_by_layer_batch(
                     state['completed'] = True
                     continue
 
-                if move_idx % 2 == 1:  # Opponent's move (odd index)
+                if move_idx % 2 == 1:  # Player's move (odd index): predicted by the layer
                     odd_idx_puzzles.append(state['board'])
                     odd_idx_puzzle_indices.append(puzzle_idx)
-                else:  # Player's move (even index)
+                else:  # Opponent's move (even index): taken from the solution
                     even_idx_puzzles.append(state['board'])
                     even_idx_puzzle_indices.append(puzzle_idx)
 
-            # Process opponent moves (odd indices) in batches
+            # Player's moves (odd indices), in batches
             for batch_start in range(0, len(odd_idx_puzzles), batch_size):
                 batch_end = min(batch_start + batch_size, len(odd_idx_puzzles))
                 batch_boards = odd_idx_puzzles[batch_start:batch_end]
@@ -216,7 +212,7 @@ def simulate_puzzles_by_layer_batch(
 
                     if predicted_move != expected_move:
                         # Model made a different move than expected
-                        board_copy = state['board'].copy()
+                        board_copy = state['board'].copy(history=8)
                         board_copy.push_uci(predicted_move)
                         # Check if this leads to checkmate
                         state['solved'] = board_copy.pc_board.is_checkmate()
@@ -226,7 +222,7 @@ def simulate_puzzles_by_layer_batch(
                         state['board'].push_uci(expected_move)
                         state['move_idx'] += 1
 
-            # Process player moves (even indices) - just apply them
+            # Opponent's moves (even indices): just apply them
             for puzzle_idx in even_idx_puzzle_indices:
                 state = puzzle_states[puzzle_idx]
                 move = state['moves'][state['move_idx']]
@@ -293,7 +289,7 @@ def evaluate_puzzle_dataframe(
 
                 all_boards.append(board)
                 if get_pv_probs:
-                    board_for_probs = board.copy()
+                    board_for_probs = board.copy(history=8)
                     board_for_probs.push_uci(moves[0])
                     all_board_for_probs.append(board_for_probs)
 

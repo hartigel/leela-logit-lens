@@ -2,9 +2,8 @@
 __pycache__/
 *.pyc
 
-# Virtual environment and secrets
+# Virtual environment
 venv/
-*.env
 .env
 
 # Build artifacts & packaging
@@ -18,20 +17,27 @@ dist/
 .DS_Store
 .ipynb_checkpoints/
 
-# Large binary files (as per your README)
+# Models and datasets (Figshare deposit)
 *.onnx
 *.pb
 *.pb.gz
 *.pkl
-*.pgn
-*.zarr
-*.npy
-*.npz
+*.pkl.gz
 *.pt
-*.sif
-*.tar.bz2
 lichess_db_puzzle.csv
+data/
+results/
 
-# HPC / Local logs & stats
-cluster/logs/
-cluster/stats/
+# Engines and tools built by bash_scripts/ (the Stockfish 8 submodules are tracked)
+BayesElo/
+Stockfish/
+lc0-src/
+onnxruntime-*/
+bayeselo.tar.bz2*
+
+# Notebook outputs
+notebooks/Figures/
+notebooks/.iceberg/
+notebooks/*.pdf
+notebooks/*.png
+notebooks/*.tex

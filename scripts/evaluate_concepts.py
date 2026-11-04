@@ -59,7 +59,7 @@ def main(args):
     print("Stockfish initialized successfully.")
 
     print(f"Evaluating {len(boards)} positions across {len(layer_indices)} layers...")
-    evaluation_results = evaluate_positions_by_layer(
+    evaluation_results, raw_concept_deltas = evaluate_positions_by_layer(
         boards=boards,
         lens=lens,
         stockfish=stockfish,
@@ -86,8 +86,15 @@ def main(args):
             }
         }, f)
 
+    # Save raw per-move concept deltas separately for reuse by the steering
+    # pipeline (concept_steering.py). Format: List[Dict[move_uci, Dict[concept_key, float]]].
+    deltas_path = output_path.parent / "concept_deltas_raw.pkl"
+    with open(deltas_path, 'wb') as f:
+        pickle.dump(raw_concept_deltas, f)
+
     elapsed_time = time.time() - start_time
     print(f"Results saved to {output_path}")
+    print(f"Raw concept deltas saved to {deltas_path} ({len(raw_concept_deltas)} positions)")
     print(f"Total processing time: {elapsed_time:.2f} seconds")
 
 
@@ -122,8 +129,8 @@ if __name__ == "__main__":
     parser.add_argument(
         "--total_samples",
         type=int,
-        default=50,
-        help="Total number of positions to sample (default: 50)"
+        default=10_000,
+        help="Total number of positions to sample (default: 10,000, as in the paper)"
     )
     parser.add_argument(
         "--game_sample_fraction",
@@ -134,8 +141,8 @@ if __name__ == "__main__":
     parser.add_argument(
         "--position_sample_fraction",
         type=float,
-        default=0.05,
-        help="Fraction of positions to sample from each selected game (default: 0.05)"
+        default=0.1,
+        help="Fraction of positions to sample from each selected game (default: 0.1)"
     )
     parser.add_argument(
         "--layer_indices",

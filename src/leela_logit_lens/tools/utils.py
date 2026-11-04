@@ -1,6 +1,5 @@
 from typing import List
 import os
-import torch
 import numpy as np
 import torch
 import random
@@ -26,7 +25,8 @@ def list_pgn_files(directory: str) -> List[str]:
 
 def set_device():
     """
-    Sets the available device: CUDA, MPS, or CPU.
+    Sets the available device: CUDA, or else CPU. Apple Silicon GPUs (MPS) are not used, because
+    the networks give NaN outputs there.
 
     Returns:
         torch.device: The selected device.
@@ -34,12 +34,9 @@ def set_device():
     if torch.cuda.is_available():
         device = torch.device('cuda')
         print("CUDA is available. Using GPU.")
-    elif hasattr(torch.backends, 'mps') and torch.backends.mps.is_available():
-        device = torch.device('mps')
-        print("MPS is available. Using Apple Silicon GPU.")
     else:
         device = torch.device('cpu')
-        print("No GPU detected. Using CPU.")
+        print("No CUDA GPU detected. Using CPU.")
     return device
 
 

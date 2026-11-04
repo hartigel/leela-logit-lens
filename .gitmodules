@@ -1,3 +1,6 @@
 [submodule "stockfish-8-linux"]
 	path = stockfish-8-linux
-	url = git@github.com:hartigel/stockfish-8-linux.git
+	url = https://github.com/hartigel/stockfish-8-linux.git
+[submodule "stockfish-8-mac"]
+	path = stockfish-8-mac
+	url = https://github.com/hartigel/stockfish-8-mac.git

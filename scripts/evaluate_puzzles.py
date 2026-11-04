@@ -42,7 +42,7 @@ def main(args):
     model.eval()
     print(f"Model loaded on device: {device}")
 
-    # Initialize the AlteredLeelaLogitLens
+    # Initialize the LeelaLogitLens
     lens = LeelaLogitLens(model=model)
 
     # Parse layer indices (comma-separated list); default to all layers if not provided.

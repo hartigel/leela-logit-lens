@@ -13,9 +13,8 @@
 # limitations under the License.
 # ==============================================================================
 
-"""Implements a stockfish engine. This file is from the searchless chess paper."""
-
-import os
+"""Implements a stockfish engine. Adapted from the searchless chess paper: the Stockfish binary path is an
+argument instead of a hard-coded path."""
 
 import chess
 
@@ -32,8 +31,6 @@ class StockfishEngine(engine.Engine):
   ) -> None:
     self._limit = limit
     self._skill_level = None
-    # Altered. Original is a hardcoded path.
-    # bin_path = '/leela-logit-lens/searchless_chess/Stockfish/src/stockfish'
     self._raw_engine = chess.engine.SimpleEngine.popen_uci(bin_path)
 
   def __del__(self) -> None:
@@ -62,26 +59,3 @@ class StockfishEngine(engine.Engine):
     if best_move is None:
       raise ValueError('No best move found, something went wrong.')
     return best_move
-
-
-class AllMovesStockfishEngine(StockfishEngine):
-  """A version of stockfish that evaluates all moves individually."""
-
-  def analyse(self, board: chess.Board) -> engine.AnalysisResult:
-    """Returns analysis results from stockfish."""
-    scores = []
-    sorted_legal_moves = engine.get_ordered_legal_moves(board)
-    for move in sorted_legal_moves:
-      results = self._raw_engine.analyse(
-          board,
-          limit=self._limit,
-          root_moves=[move],
-      )
-      scores.append((move, results['score'].relative))
-    return {'scores': scores}
-
-  def play(self, board: chess.Board) -> chess.Move:
-    """Returns the best move from stockfish."""
-    scores = self.analyse(board)['scores']
-    sorted_scores = sorted(scores, key=lambda x: x[1], reverse=True)
-    return sorted_scores[0][0]

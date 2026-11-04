@@ -4,22 +4,29 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "leela-logit-lens"
-version = "0.0.1"
-description = "Package accompanying the paper Iterative Inference in a Chess-Playing Neural Network."
+version = "1.0.0"
+description = "Code for the paper 'The Algorithm Is Not the Behavior: Learned Priors Override Look-Ahead in a Chess-Playing Neural Network'."
 readme = "README.md"
 authors = [
+  {name = "Elias Sandmann"},
+  {name = "Sebastian Lapuschkin"},
+  {name = "Wojciech Samek"},
 ]
 requires-python = ">=3.10"
 
-# If your package needs external libraries, list them here:
 dependencies = [
   "requests",
   "numpy",
+  "pandas==2.3.3",
+  "scipy",
+  "matplotlib",
+  "onnx",
   "zarr==2.*",
   "skia-python==87.7",
   "torch>=2.0.0",
   "tqdm",
-  "leela-interp @ git+https://github.com/HumanCompatibleAI/leela-interp.git"
+  "filelock",
+  "leela-interp @ git+https://github.com/HumanCompatibleAI/leela-interp.git@da19a5905375570995dace848c94c794bef70347"
 ]
 
 [tool.setuptools.packages.find]

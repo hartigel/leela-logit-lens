@@ -1,6 +1,8 @@
+import chess
 import iceberg as ice
 from dataclasses import field
 
+from leela_interp.tools import figure_helpers as fh
 from leela_interp.tools.figure_helpers import HatchedRectangle
 
 def alpha_hex(color: str, alpha_float: float) -> str:
@@ -322,3 +324,123 @@ class WDLBar(ice.DrawableWithChild):
 
         self.set_child(bars_arranged)
         
+
+# =========================================================================
+# Layer-wise case-study figures and tables (Appendices H to K)
+# =========================================================================
+
+GRID_MOVE_COLORS = [ice.Color.from_hex(fh.COLORS[2]), ice.Color.from_hex(fh.COLORS[0]), ice.Color.from_hex(fh.COLORS[1])]
+
+
+def grid_arrows(policy_as_dict, k=3):
+    """Arrows for the top-k moves, colored red, green, blue, with alpha from 0.5 (k-th) to 1 (top)."""
+    top_moves = sorted(policy_as_dict.items(), key=lambda x: x[1], reverse=True)[:k]
+    arrows = {}
+    if not top_moves:
+        return arrows
+    max_prob = top_moves[0][1]
+    min_prob = top_moves[-1][1] if len(top_moves) > 1 else max_prob
+    for i, (move_uci, prob) in enumerate(top_moves):
+        frac = (prob - min_prob) / (max_prob - min_prob) if max_prob > min_prob else 1.0
+        alpha = 0.5 + 0.5 * frac
+        base_color = GRID_MOVE_COLORS[i % len(GRID_MOVE_COLORS)]
+        arrows[move_uci] = alpha_hex(base_color.to_hex(), alpha)
+    return arrows
+
+
+def layer_title(layer_idx):
+    if layer_idx == 0:
+        return "Input Encoding"
+    elif layer_idx == 15:
+        return "Full Model"
+    else:
+        return f"Layer {layer_idx - 1}"
+
+
+def layer_grid_figure(results):
+    """4 x 4 grid of the board with the top-3 moves at every lens index; results is multi_layer_lens output."""
+    layers = results[0]['layers']
+    layer_plots = []
+    for i in sorted(layers.keys()):
+        layer = layers[i]
+        board_plot = layer['board'].plot(
+            arrows=grid_arrows(layer['policy_as_dict'], k=3),
+            show_lastmove=False
+        )
+        label = ice.Text(
+            f"{layer_title(i)}",
+            ice.FontStyle("Monaco", size=40),
+        ).relative_to(board_plot, ice.UP * 10)
+        full_plot = (board_plot + label).crop((board_plot + label).bounds)
+        layer_plots.append(full_plot)
+
+    rows = [
+        ice.Arrange(layer_plots[i:i+4], arrange_direction=ice.Arrange.Direction.HORIZONTAL, gap=20)
+        for i in range(0, 16, 4)
+    ]
+    return ice.Arrange(rows, arrange_direction=ice.Arrange.Direction.VERTICAL, gap=30).scale(1.2)
+
+
+def probability_tables(results_dict, puzzle_id):
+    """The two LaTeX tables of move probabilities by layer for one puzzle (Input to Layer 6, Layer 7 to Final),
+    moves ordered by their peak probability over all layers; results_dict is multi_layer_lens output."""
+    board_result = results_dict[0]
+    layers_data = board_result.get('layers', {})
+    board_obj = board_result.get('board')
+    
+    layer_indices = sorted(layers_data.keys())
+    split_index = len(layer_indices) // 2
+    table1_indices = layer_indices[:split_index]
+    table2_indices = layer_indices[split_index:]
+    
+    all_legal_moves_uci = [move.uci() for move in board_obj.pc_board.legal_moves]
+    
+    def get_max_prob_overall(move_uci):
+        return max(layers_data[k].get('policy_as_dict', {}).get(move_uci, 0.0) for k in layer_indices)
+    
+    sorted_moves_uci = sorted(all_legal_moves_uci, key=get_max_prob_overall, reverse=True)
+    
+    def _generate_sub_table(table_layer_indices, caption_part, label_suffix):
+        col_spec = 'l' + 'r' * len(table_layer_indices)
+        final_layer_idx = max(layer_indices)
+        
+        latex_string = f"""\\begin{{table*}}[h!]
+\\centering
+\\caption{{Move probabilities by layer for puzzle \\href{{https://lichess.org/training/{puzzle_id}}}{{\\texttt{{{puzzle_id}}}}} ({caption_part})}}
+\\label{{tab:puzzle_{puzzle_id}_{label_suffix}}}
+\\resizebox{{\\textwidth}}{{!}}{{%
+\\begin{{tabular}}{{{col_spec}}}
+\\toprule
+\\textbf{{Move}}"""
+        
+        for layer_idx in table_layer_indices:
+            if layer_idx == 0:
+                header = "Input"
+            elif layer_idx == final_layer_idx:
+                header = "Final"
+            else:
+                header = f"Layer {layer_idx - 1}"
+            latex_string += f" & \\textbf{{{header}}}"
+        latex_string += " \\\\\n\\midrule\n"
+        
+        for move_uci in sorted_moves_uci:
+            move_san = board_obj.pc_board.san(chess.Move.from_uci(move_uci))
+            latex_string += f"\\wmove{{{move_san}}}"
+            for layer_idx in table_layer_indices:
+                prob = layers_data[layer_idx].get('policy_as_dict', {}).get(move_uci, 0.0) * 100
+                prob_r = round(prob)
+                if prob_r > 0:
+                    latex_string += f" & \\cellcolor{{heatmapcolor!{prob_r}!white}}{prob:.2f}\\%"
+                else:
+                    latex_string += f" & {prob:.2f}\\%"
+            latex_string += " \\\\\n"
+        
+        latex_string += """\\bottomrule
+\\end{tabular}%
+}
+\\end{table*}"""
+        return latex_string
+    
+    caption1 = f"Part 1: Input to Layer {split_index - 2}"
+    caption2 = f"Part 2: Layer {split_index - 1} to Final"
+    return _generate_sub_table(table1_indices, caption1, "probs1") + "\n\n" + _generate_sub_table(table2_indices, caption2, "probs2")

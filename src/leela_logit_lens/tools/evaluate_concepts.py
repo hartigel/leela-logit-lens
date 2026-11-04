@@ -58,8 +58,9 @@ class StockfishEvaluator:
             line = self.process.stdout.readline().strip()
             if line and target in line:
                 return
-
-            time.sleep(0.01)
+            # readline() blocks until output arrives; only back off on blank lines.
+            if not line:
+                time.sleep(0.01)
 
         raise TimeoutError(f"Timeout waiting for '{target}'")
 
@@ -76,8 +77,8 @@ class StockfishEvaluator:
                 lines.append(line)
                 if end_marker in line:
                     return lines
-
-            time.sleep(0.01)
+            else:
+                time.sleep(0.01)
 
         raise TimeoutError(f"Timeout waiting for '{end_marker}'")
 
@@ -113,17 +114,34 @@ class StockfishEvaluator:
                 self.process.wait()
 
 
+# Stockfish process of a pool worker started with init_stockfish_worker, reused
+# for every move the worker evaluates (starting one per move dominated runtime).
+_worker_stockfish: Optional[StockfishEvaluator] = None
+
+
+def init_stockfish_worker(stockfish_path: str) -> None:
+    """ProcessPoolExecutor initializer: one persistent Stockfish per worker."""
+    global _worker_stockfish
+    _worker_stockfish = StockfishEvaluator(stockfish_path)
+
+
 def evaluate_single_move_worker(args):
     """Worker function for parallel evaluation of a single move."""
     move, initial_fen, stockfish_path, white_to_move = args
 
-    stockfish = StockfishEvaluator(stockfish_path)
-
     board = chess.Board(initial_fen)
     board.push_uci(move)
 
-    result = stockfish.evaluate_position(board.fen())
-    stockfish.close()
+    # Stockfish 8 gives pawnless positions pawn key 0, which matches an empty
+    # pawn-hash slot in a fresh process; a reused process may hold a real entry
+    # there instead, so its result would depend on what it evaluated before.
+    # Pawnless positions therefore always get a fresh process.
+    if _worker_stockfish is not None and board.pawns:
+        result = _worker_stockfish.evaluate_position(board.fen())
+    else:
+        stockfish = StockfishEvaluator(stockfish_path)
+        result = stockfish.evaluate_position(board.fen())
+        stockfish.close()
 
     stockfish_concepts = extract_concept_values(result)
     mine_opponent_concepts = convert_to_mine_opponent_perspective(stockfish_concepts, white_to_move)
@@ -135,7 +153,8 @@ def evaluate_moves_parallel(board: chess.Board,
                             legal_moves: List[str],
                             stockfish_path: str,
                             white_to_move: bool,
-                            max_workers: Optional[int] = None) -> Dict[str, Dict[str, float]]:
+                            max_workers: Optional[int] = None,
+                            executor: Optional[ProcessPoolExecutor] = None) -> Dict[str, Dict[str, float]]:
     """
     Evaluate all moves in parallel using multiple Stockfish processes.
 
@@ -145,15 +164,20 @@ def evaluate_moves_parallel(board: chess.Board,
         stockfish_path: Path to Stockfish executable
         white_to_move: Whether white is to move in original position
         max_workers: Number of parallel workers (default: min(num_moves, cpu_count))
+        executor: Existing pool to use (e.g. one started with
+            init_stockfish_worker); if None, a pool is created for this call
 
     Returns:
         Dict mapping moves to their concept values
     """
-    if max_workers is None:
-        max_workers = min(len(legal_moves), mp.cpu_count())
-
     args_list = [(move, board.fen(), stockfish_path, white_to_move)
                  for move in legal_moves]
+
+    if executor is not None:
+        return dict(executor.map(evaluate_single_move_worker, args_list))
+
+    if max_workers is None:
+        max_workers = min(len(legal_moves), mp.cpu_count())
 
     results = {}
     with ProcessPoolExecutor(max_workers=max_workers) as executor:
@@ -215,7 +239,8 @@ def evaluate_positions_by_layer(boards: List[LeelaBoard],
                                 stockfish: StockfishEvaluator,
                                 layer_indices: Optional[List[int]] = None,
                                 max_workers: Optional[int] = None,
-                                stockfish_path: Optional[str] = None) -> List[Dict[str, Any]]:
+                                stockfish_path: Optional[str] = None,
+                                lens_batch_size: int = 64):
     """
     Evaluate concept preferences across layers for multiple positions.
 
@@ -224,11 +249,17 @@ def evaluate_positions_by_layer(boards: List[LeelaBoard],
         lens: LeelaLogitLens instance
         stockfish: StockfishEvaluator instance
         layer_indices: Layer indices to evaluate (default: all layers)
-        max_workers: Number of parallel workers for Stockfish (default: min(num_moves, cpu_count))
+        max_workers: Number of parallel Stockfish workers (default: cpu_count)
         stockfish_path: Path to Stockfish executable (required for parallel evaluation)
+        lens_batch_size: Number of boards per logit lens forward pass
 
     Returns:
-        List of dictionaries with results for each position
+        Tuple of (results, raw_concept_deltas) where:
+        - results: List of dicts with per-layer weighted concept deltas
+        - raw_concept_deltas: List of per-move concept deltas
+          (concept_deltas[i][move_uci][concept_key] -> float).
+          These are the Stockfish-derived deltas before policy weighting,
+          reusable by the concept steering pipeline.
     """
     if layer_indices is None:
         layer_indices = list(range(lens.num_layers + 1))
@@ -237,48 +268,56 @@ def evaluate_positions_by_layer(boards: List[LeelaBoard],
         raise ValueError("stockfish_path is required for parallel evaluation")
 
     results = []
+    raw_concept_deltas = []
 
-    for board in tqdm(boards, desc="Processing boards", mininterval=20.0):
-        white_to_move = board.pc_board.turn == chess.WHITE
+    progress = tqdm(total=len(boards), desc="Processing boards", mininterval=20.0)
+    with ProcessPoolExecutor(max_workers=max_workers or mp.cpu_count(),
+                             initializer=init_stockfish_worker,
+                             initargs=(stockfish_path,)) as executor:
+        for start in range(0, len(boards), lens_batch_size):
+            batch = boards[start:start + lens_batch_size]
+            layer_results = lens.multi_layer_lens(
+                boards=batch,
+                layer_indices=layer_indices,
+                output="policy",
+                return_probs=True,
+                return_policy_as_dict=True
+            )
 
-        initial_stockfish_eval = stockfish.evaluate_position(board.pc_board.fen())
-        initial_stockfish_concepts = extract_concept_values(initial_stockfish_eval)
-        initial_concepts = convert_to_mine_opponent_perspective(initial_stockfish_concepts, white_to_move)
+            for board, board_layer_results in zip(batch, layer_results):
+                white_to_move = board.pc_board.turn == chess.WHITE
 
-        legal_moves = [move.uci() for move in board.pc_board.legal_moves]
+                initial_stockfish_eval = stockfish.evaluate_position(board.pc_board.fen())
+                initial_stockfish_concepts = extract_concept_values(initial_stockfish_eval)
+                initial_concepts = convert_to_mine_opponent_perspective(initial_stockfish_concepts, white_to_move)
 
-        move_concepts = evaluate_moves_parallel(
-            board=board.pc_board,
-            legal_moves=legal_moves,
-            stockfish_path=stockfish_path,
-            white_to_move=white_to_move,
-            max_workers=max_workers
-        )
+                legal_moves = [move.uci() for move in board.pc_board.legal_moves]
 
-        concept_deltas = calculate_concept_deltas(initial_concepts, move_concepts)
+                move_concepts = evaluate_moves_parallel(
+                    board=board.pc_board,
+                    legal_moves=legal_moves,
+                    stockfish_path=stockfish_path,
+                    white_to_move=white_to_move,
+                    executor=executor
+                )
 
-        layer_results = lens.multi_layer_lens(
-            boards=[board],
-            layer_indices=layer_indices,
-            output="policy",
-            return_probs=True,
-            return_policy_as_dict=True
-        )
+                concept_deltas = calculate_concept_deltas(initial_concepts, move_concepts)
+                raw_concept_deltas.append(concept_deltas)
 
-        board_layer_results = layer_results[0]
+                position_result = {
+                    "fen": board.pc_board.fen(),
+                    "white_to_move": white_to_move,
+                    "layer_evaluations": {}
+                }
 
-        position_result = {
-            "fen": board.pc_board.fen(),
-            "white_to_move": white_to_move,
-            "layer_evaluations": {}
-        }
+                for layer_idx in layer_indices:
+                    layer_data = board_layer_results["layers"][layer_idx]
+                    move_policies = layer_data["policy_as_dict"]
+                    weighted_deltas = calculate_weighted_deltas(move_policies, concept_deltas)
+                    position_result["layer_evaluations"][layer_idx] = weighted_deltas
 
-        for layer_idx in layer_indices:
-            layer_data = board_layer_results["layers"][layer_idx]
-            move_policies = layer_data["policy_as_dict"]
-            weighted_deltas = calculate_weighted_deltas(move_policies, concept_deltas)
-            position_result["layer_evaluations"][layer_idx] = weighted_deltas
+                results.append(position_result)
+                progress.update(1)
+    progress.close()
 
-        results.append(position_result)
-
-    return results
+    return results, raw_concept_deltas
