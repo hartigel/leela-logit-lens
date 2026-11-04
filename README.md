@@ -4,6 +4,8 @@ Elias Sandmann, Sebastian Lapuschkin, Wojciech Samek. NeurIPS 2026 (oral). [Open
 
 > **Note**: this repository contains only the code. The required models, datasets, and pre-computed results are hosted separately on the Figshare deposit linked in [Setup](#setup) below. With those files in place, every paper figure can be reproduced from the included notebooks without re-running the GPU-heavy experiments.
 
+> The code for our earlier workshop paper *Iterative Inference in a Chess-Playing Neural Network* (NeurIPS 2025 Workshop on Mechanistic Interpretability) is on the branch [`iterative-inference`](https://github.com/hartigel/leela-logit-lens/tree/iterative-inference).
+
 ## Quickstart Demo 🚀
 
 To get a feel for the core functionality, start with the demo notebook at `notebooks/demo.ipynb`. It walks through applying the logit lens to a single puzzle, produces the layer-wise policy-evolution figure, and prints the probability tables used in the appendix. It needs only three files from the [Figshare deposit](https://doi.org/10.6084/m9.figshare.29959928) and a system LaTeX (see [System dependencies](#system-dependencies)):
