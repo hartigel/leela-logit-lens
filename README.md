@@ -1,6 +1,6 @@
 # The Algorithm Is Not the Behavior: Learned Priors Override Look-Ahead in a Chess-Playing Neural Network
 
-Elias Sandmann, Sebastian Lapuschkin, Wojciech Samek. NeurIPS 2026 (oral). [OpenReview](https://openreview.net/forum?id=ULhusDnCQy) · [arXiv](https://arxiv.org/abs/2508.21380)
+Elias Sandmann, Sebastian Lapuschkin, Wojciech Samek. NeurIPS 2026 (oral). [Project page](https://leela-logit-lens.github.io) · [OpenReview](https://openreview.net/forum?id=ULhusDnCQy) · [arXiv](https://arxiv.org/abs/2508.21380)
 
 > **Note**: this repository contains only the code. The required models, datasets, and pre-computed results are hosted separately on the Figshare deposit linked in [Setup](#setup) below. With those files in place, every paper figure can be reproduced from the included notebooks without re-running the GPU-heavy experiments.
 
